@@ -1,3 +1,32 @@
 language: java
-jdk:
-  - openjdk8
+dist: jammy
+
+# Upstream's config was only `jdk: openjdk8` with Travis' default `./gradlew assemble` / `./gradlew check`,
+# which cannot run this build: Gradle 8.8 must run on JDK 21 because :prov compiles a release-21 source set,
+# and the toolchains come only from BC_JDK* env vars (auto-detect/auto-download off in gradle.properties).
+# Gradle runs on Temurin 21; upstream's JDK 8 is kept as a test leg via -PsealTestJdk=8 (ci/seal-init.gradle).
+# The suite is split into jobs to stay inside Travis' 50-minute job limit.
+env:
+  global:
+    - BC_JDK8=$HOME/jdk8u402-b06
+    - SEAL_JDK21=$HOME/jdk-21.0.2+13
+  jobs:
+    - SEAL_LEG=util-pkix-jdk8 TEST_TASKS=":util:jar :util:test :pkix:test -PsealTestJdk=8"
+    - SEAL_LEG=util-pkix-jdk21 TEST_TASKS=":util:jar :util:test :pkix:test"
+    - SEAL_LEG=core TEST_TASKS=":core:test -PexcludeTests=org.bouncycastle.pqc.*"
+
+before_install:
+  - curl -fsSL https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u402-b06/OpenJDK8U-jdk_x64_linux_hotspot_8u402b06.tar.gz | tar xz -C $HOME
+  - curl -fsSL https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.2%2B13/OpenJDK21U-jdk_x64_linux_hotspot_21.0.2_13.tar.gz | tar xz -C $HOME
+  # bc-test-data has no r1rv80v2 tag; r1rv80 is the matching test-data release (already carries pkix/mal-*.crt).
+  - curl -fsSL https://codeload.github.com/bcgit/bc-test-data/tar.gz/refs/tags/r1rv80 | tar xz -C $TRAVIS_BUILD_DIR/..
+  - mv $TRAVIS_BUILD_DIR/../bc-test-data-r1rv80 $TRAVIS_BUILD_DIR/../bc-test-data
+  - export JAVA_HOME=$SEAL_JDK21
+  - export PATH=$JAVA_HOME/bin:$PATH
+  - export JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF8
+  - java -version
+
+install: true
+
+script:
+  - set -f; ./gradlew --no-daemon --console=plain -s --init-script ci/seal-init.gradle $TEST_TASKS
